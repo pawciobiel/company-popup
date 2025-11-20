@@ -28,13 +28,21 @@
 ;;; Code:
 (require 'company)
 (require 'popup)
+(require 'markdown-mode nil t)
 
 (defgroup company-popup nil
   "A frontend for `company-mode' using `popup'"
   :group 'company)
 
 (defcustom company-popup-tip-delay 0.5
-  "A deflay between showing the list of choices as a menu and the popup tip.")
+  "A delay between showing the list of choices as a menu and the popup tip."
+  :type 'number
+  :group 'company-popup)
+
+(defcustom company-popup-show-icons t
+  "Whether to show nerd-font icons next to completion candidates."
+  :type 'boolean
+  :group 'company-popup)
 
 (defvar-local company-popup--menu nil
   "Popup menu for tist of available choices.")
@@ -48,6 +56,46 @@
 (defvar-local company-popup--tip-timer nil
   "A timer for showing the popup tip after the menu appears.")
 
+(defvar company-popup-kind-icons
+  '((array . "󰅪 ")
+    (boolean . "󰨙 ")
+    (class . "󰠱 ")
+    (color . " ")
+    (constant . "󰏿 ")
+    (constructor . " ")
+    (enum . " ")
+    (enum-member . " ")
+    (event . " ")
+    (field . " ")
+    (file . " ")
+    (folder . " ")
+    (function . "󰊕 ")
+    (interface . "󰜰 ")
+    (keyword . " ")
+    (method . "󰊕 ")
+    (module . "󰆧 ")
+    (package . " ")
+    (numeric . "󰎠 ")
+    (operator . "󰆕 ")
+    (parameter . " ")
+    (property . " ")
+    (reference . " ")
+    (snippet . " ")
+    (string . " ")
+    (struct . "󰙅 ")
+    (text . " ")
+    (type-parameter . " ")
+    (unit . " ")
+    (value . " ")
+    (variable . "󰀫 "))
+  "Alist mapping company-mode kinds to nerd-font icons.")
+
+(defun company-popup--get-icon (candidate)
+  "Get icon for CANDIDATE based on its kind annotation."
+  (let* ((kind (company-call-backend 'kind candidate))
+         (icon (alist-get kind company-popup-kind-icons)))
+    (or icon "  ")))
+
 (defun company-popup--extract-docstring ()
   "Extracts the document string from the currently selected
 candidate in the the menu."
@@ -57,7 +105,16 @@ candidate in the the menu."
       (let ((tip-buffer (if (consp tip) (car tip) tip))
 	    (tip-begin (if (consp tip) (cdr tip) (point-min))))
 	(with-current-buffer tip-buffer
-	  (buffer-substring tip-begin (point-max)))))))
+	  (let ((content (buffer-substring tip-begin (point-max))))
+            ;; Apply markdown fontification if available
+            (when (and (featurep 'markdown-mode)
+                       (> (length content) 0))
+              (with-temp-buffer
+                (insert content)
+                (delay-mode-hooks (gfm-view-mode))
+                (font-lock-ensure)
+                (setq content (buffer-substring (point-min) (point-max)))))
+            content))))))
 
 (defun company-popup--show-tip ()
   "Shows the current documentation in a popup tip."
@@ -66,6 +123,7 @@ candidate in the the menu."
       (setq company-popup--tip
 	    (popup-tip tip
 		       :nowait t
+		       :nostrip t
 		       :parent company-popup--menu
 		       :parent-offset 0))
       (popup-draw company-popup--tip))))
@@ -91,7 +149,13 @@ showing the popup tip."
   (let* ((menu-point (- company-point (length company-prefix)))
 	 (same-prefix (equal company-popup--prefix company-prefix))
 	 (change-popup (or (not company-popup--menu)
-			   (not same-prefix))))
+			   (not same-prefix)))
+         (display-candidates
+          (if company-popup-show-icons
+              (mapcar (lambda (c)
+                        (concat (company-popup--get-icon c) c))
+                      company-candidates)
+            company-candidates)))
     (setq company-popup--prefix company-prefix)
     (company-popup--stop-tip-timer)
     (popup-delete company-popup--tip)
@@ -99,7 +163,7 @@ showing the popup tip."
     (if change-popup
 	(progn (popup-delete company-popup--menu)
 	       (setq company-popup--menu
-		     (popup-menu* company-candidates
+		     (popup-menu* display-candidates
 				  :point menu-point
 				  :initial-index company-selection
 				  :height company-tooltip-limit
